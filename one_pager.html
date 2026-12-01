@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
+    <meta name="googlebot" content="noindex, nofollow, noarchive, nosnippet">
+    <title>Dostęp chroniony</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: #0f172a;
+            color: #e2e8f0;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            padding: 20px;
+        }
+        .gate-card {
+            width: 100%;
+            max-width: 380px;
+            background: #1e293b;
+            border: 1px solid #334155;
+            border-radius: 14px;
+            padding: 32px 28px;
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+            text-align: center;
+        }
+        .lock-badge {
+            width: 48px;
+            height: 48px;
+            margin: 0 auto 16px;
+            border-radius: 12px;
+            background: rgba(56, 189, 248, 0.12);
+            border: 1px solid rgba(56, 189, 248, 0.35);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 22px;
+        }
+        h1 {
+            font-size: 1.25rem;
+            font-weight: 700;
+            margin-bottom: 8px;
+            color: #f8fafc;
+        }
+        p {
+            font-size: 0.88rem;
+            color: #94a3b8;
+            margin-bottom: 22px;
+            line-height: 1.45;
+        }
+        input[type="password"] {
+            width: 100%;
+            padding: 12px 14px;
+            border-radius: 9px;
+            border: 1px solid #475569;
+            background: #0f172a;
+            color: #f8fafc;
+            font-size: 0.95rem;
+            outline: none;
+            margin-bottom: 12px;
+            transition: border-color 0.2s;
+        }
+        input[type="password"]:focus {
+            border-color: #38bdf8;
+        }
+        button {
+            width: 100%;
+            padding: 12px;
+            border: none;
+            border-radius: 9px;
+            background: #2563eb;
+            color: #ffffff;
+            font-size: 0.95rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        button:hover { background: #1d4ed8; }
+        button:disabled { opacity: 0.6; cursor: wait; }
+        .err {
+            margin-top: 12px;
+            min-height: 18px;
+            font-size: 0.84rem;
+            color: #f87171;
+        }
+    </style>
+</head>
+<body>
+    <div class="gate-card">
+        <div class="lock-badge">🔒</div>
+        <h1>Dostęp chroniony</h1>
+        <p>Wprowadź hasło dostępu, aby wyświetlić zawartość.</p>
+        <form id="gate-form">
+            <input type="password" id="pwd-input" placeholder="Hasło dostępu" autocomplete="off" autofocus required>
+            <button type="submit" id="submit-btn">Odblokuj</button>
+            <div class="err" id="err-msg"></div>
+        </form>
+    </div>
+    <script>
+        const VAULT_FILE = 'vault_op.bin';
+        const ITERATIONS = 200000;
+        const STORAGE_KEY = '_vlt_sess_k';
+
+        async function deriveKey(password, salt) {
+            const enc = new TextEncoder();
+            const baseKey = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']);
+            return crypto.subtle.deriveKey(
+                { name: 'PBKDF2', salt: salt, iterations: ITERATIONS, hash: 'SHA-256' },
+                baseKey,
+                { name: 'AES-GCM', length: 256 },
+                false,
+                ['decrypt']
+            );
+        }
+
+        async function fetchDecrypt(fileName, password) {
+            const resp = await fetch(fileName + '?v=' + Date.now(), { cache: 'no-store' });
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            const buf = new Uint8Array(await resp.arrayBuffer());
+            const salt = buf.slice(0, 16);
+            const iv = buf.slice(16, 28);
+            const ct = buf.slice(28);
+            const key = await deriveKey(password, salt);
+            return await crypto.subtle.decrypt({ name: 'AES-GCM', iv: iv }, key, ct);
+        }
+
+        async function unlockWith(password, isAuto) {
+            const btn = document.getElementById('submit-btn');
+            const err = document.getElementById('err-msg');
+            err.textContent = '';
+            btn.disabled = true;
+            btn.textContent = 'Weryfikacja...';
+            try {
+                const keyBytes = password;
+                const plainBuf = await fetchDecrypt(VAULT_FILE, keyBytes);
+                let htmlStr = new TextDecoder('utf-8').decode(plainBuf);
+                try { sessionStorage.setItem(STORAGE_KEY, password); } catch (e) {}
+                
+                document.open();
+                document.write(htmlStr);
+                document.close();
+            } catch (e) {
+                btn.disabled = false;
+                btn.textContent = 'Odblokuj';
+                if (!isAuto) {
+                    err.textContent = 'Nieprawidłowe hasło dostępu.';
+                    document.getElementById('pwd-input').focus();
+                    document.getElementById('pwd-input').select();
+                } else {
+                    try { sessionStorage.removeItem(STORAGE_KEY); } catch (ex) {}
+                }
+            }
+        }
+
+        document.getElementById('gate-form').addEventListener('submit', function(ev) {
+            ev.preventDefault();
+            const val = document.getElementById('pwd-input').value;
+            if (val) unlockWith(val, false);
+        });
+
+        try {
+            const saved = sessionStorage.getItem(STORAGE_KEY);
+            if (saved) unlockWith(saved, true);
+        } catch (e) {}
+    </script>
+</body>
+</html>
